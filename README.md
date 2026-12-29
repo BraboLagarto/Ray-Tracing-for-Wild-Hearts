@@ -2,14 +2,14 @@
 
 **Ray Tracing for Wild Hearts (RTWH)** is a rendering enhancement project for **WILD HEARTS**, shipped as a single `dxgi.dll`.
 
-This first test release (**v0.1**) contains the **field-object LOD fix**: static field objects — trees, staircases, railings — keep their full detail instead of dropping to tiny low-poly proxies close to the camera. Ray-tracing and culling modules are planned for later releases.
+This first test release (**v0.1**) contains the **field-object LOD fix**: static field objects — trees, staircases, railings, piles of rubble and similar props — keep their full detail instead of dropping to tiny low-poly proxies, popping in/out, or disappearing close to the camera. Ray-tracing and culling modules are planned for later releases.
 
 > **Status:** experimental test build, verified on **WILD HEARTS 1.0.3.3 (Steam)** at 1080p on an RTX 4060 Ti 8 GB.
 > Use at your own risk. Not affiliated with Koei Tecmo or EA.
 
 ## What it fixes
 
-- Trees, staircases, railings and other static field meshes keep their full detail at near/mid distances instead of collapsing into 1–6 index proxy LODs and popping in/out.
+- Trees, staircases, railings, piles of rubble and other static field meshes keep their full detail at near/mid distances instead of collapsing into 1–6 index proxy LODs, popping in/out, or disappearing.
 - The fix is re-applied every time the game loads its graphics config, so it survives changing graphics settings in-game.
 
 ## How it works
