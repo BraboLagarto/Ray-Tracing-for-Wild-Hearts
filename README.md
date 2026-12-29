@@ -1,0 +1,115 @@
+# Ray Tracing for Wild Hearts (RTWH)
+
+**Ray Tracing for Wild Hearts (RTWH)** is a rendering-fix project for **WILD HEARTS** (KTGL / Katana Engine), shipped as a single `dxgi.dll`.
+
+This first test release (**v0.1**) contains the **field-object LOD fix**: static field objects — trees, staircases, railings — keep their full detail instead of dropping to tiny low-poly proxies close to the camera. Ray-tracing and culling modules are planned for later releases.
+
+> **Status:** experimental test build, verified on **WILD HEARTS 1.0.3.3 (Steam)** at 1080p on an RTX 4060 Ti 8 GB.
+> Use at your own risk. Not affiliated with Koei Tecmo or EA.
+
+## What it fixes
+
+- Trees, staircases, railings and other static field meshes keep their full detail at near/mid distances instead of collapsing into 1–6 index proxy LODs and popping in/out.
+- The fix is re-applied every time the game loads its graphics config, so it survives changing graphics settings in-game.
+
+## How it works
+
+- `dxgi.dll` is a drop-in proxy placed next to `WILD HEARTS.exe`. It forwards all 20 DXGI exports to the system `dxgi.dll`.
+- At startup it hooks the game's graphics-config loader and raises
+  `CGameHardwareDependentGraphicsConfig.fieldObjectLODDistScale` (struct offset `+0x68`) to at least `4.0`.
+  The game's default value is `1.0`, which shrinks field-object LOD distances aggressively.
+- The hook is **prologue-validated**: if `WILD HEARTS.exe` does not match the supported build, the hook is skipped (fail-closed) and nothing changes.
+- No game installation files are modified. No anti-cheat / DRM bypass. The game saves its own graphics settings in user data; it has been observed to persist the raised `4.0` value after RTWH runs, so after removing the mod the effect may stay until graphics settings are reset to defaults.
+
+## Installation
+
+1. Open the game folder: **Steam → WILD HEARTS → Manage → Browse local files → `00_game\target_origin\ex\`**
+   (the folder that contains `WILD HEARTS.exe`).
+2. If a `dxgi.dll` already exists in that folder (for example from OptiScaler, ReShade, or another DLSS/upscaler mod), back it up and remove it — only one `dxgi.dll` can be loaded.
+3. Copy **`dxgi.dll`** and **`rtwh.ini`** into that folder.
+4. Launch the game normally.
+
+No other files or external runtimes are needed.
+
+## Verifying the fix is active
+
+Check `%LOCALAPPDATA%\RTWH\logs\m1_trace.log`. On a working install it starts with lines like:
+
+```text
+config: ...\rtwh.ini ... field_lod_dist_scale=4.00
+probe: init base=0x140000000 lodfix=1/1 probe_hooks=0/9 probe=off
+probe: gfxcgia ... idx=3 ... | f68=1 ...
+probe: gfxcgia floor idx=3 f68 1 -> 4
+probe: gfxcgia ... idx=0 ... | f68=4 ...
+```
+
+- `lodfix=1/1` means the LOD fix hook was installed.
+- `gfxcgia floor ... 1 -> 4` means the floor was applied on first run / after a settings reset.
+- If the saved game settings already contain `4.0`, the `idx=0` row loads with `f68=4` and no floor line is needed.
+- If the log shows `probe: skip gfx_cfg ... prologue mismatch`, the game version is not the one this build supports.
+
+## Configuration (`rtwh.ini`)
+
+Config lookup order (first existing file wins):
+
+1. `%RTWH_CONFIG%` — optional explicit full path
+2. `<game folder>\rtwh.ini` — next to `dxgi.dll`
+3. `%LOCALAPPDATA%\RTWH\rtwh.ini` — per-user fallback
+
+Active setting:
+
+- `field_lod_dist_scale=4.0` — minimum value for `fieldObjectLODDistScale` (default `4.0` even if the key is omitted; set `0` to disable).
+  `4.0` is the verified value; higher values keep full detail farther away at extra geometry cost.
+
+The default `rtwh.ini` also documents all optional diagnostic / developer keys as comments (`engine_probe`, `engine_lod_*`, `lod_*`, `diag*`, `wmesh*`, `trace_*`, `inject*`, `dump_shaders`). They are **off by default**; leave them commented for normal play.
+
+Logs are written to `%LOCALAPPDATA%\RTWH\logs\` (`m1_trace.log`, `proxy.log`). Shader dumps (only if `dump_shaders=1`) go to `%LOCALAPPDATA%\RTWH\shaders`.
+
+## Uninstall
+
+Delete `dxgi.dll` and `rtwh.ini` from the game folder. Logs and optional saved shader dumps can be removed from `%LOCALAPPDATA%\RTWH`.
+
+## Compatibility and limitations
+
+- Built and tested for **WILD HEARTS 1.0.3.3 (Steam)**, `WILD HEARTS.exe` SHA-256
+  `0BF9351077D04F1D94F23D66D378629BC8213E54FDE2C6C19C0A22B75C238C53`.
+  Other game versions or storefronts are untested; the hook fails closed if the executable does not match.
+- 64-bit Windows 10/11, Direct3D 12 GPU.
+- Conflicts with other `dxgi.dll` mods (OptiScaler, ReShade-as-dxgi, etc.).
+- Tested in single-player only.
+- Best value for `field_lod_dist_scale` may vary by GPU; `4.0` was verified at ~60 fps on an RTX 4060 Ti 8 GB. Higher values cost more geometry work.
+
+## Build from source
+
+Requirements: Visual Studio C++ build tools (x64), Windows SDK with `dxc.exe`, Python 3.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File RTWH\src\proxy\build_proxy.ps1
+```
+
+Outputs `build\proxy\dxgi.dll` and the smoke harness `build\proxy\proxy_smoke.exe`.
+Run the smoke test with:
+
+```powershell
+build\proxy\proxy_smoke.exe build\proxy\dxgi.dll
+```
+
+The release binary was built from the included source.
+
+## Reporting issues
+
+Please open a GitHub issue with:
+
+- GPU and driver version, in-game graphics settings
+- Game version / storefront and where it happened
+- `%LOCALAPPDATA%\RTWH\logs\m1_trace.log` and `proxy.log`
+
+## License
+
+RTWH — Ray Tracing for Wild Hearts is released under the **MIT License** (see [`LICENSE`](LICENSE)).
+
+Third-party components:
+
+- [MinHook](https://github.com/TsudaKageyu/minhook) — BSD 2-Clause, see `RTWH/third_party/minhook/LICENSE.txt`
+- [meshoptimizer](https://github.com/zeux/meshoptimizer) — MIT, see `RTWH/third_party/meshoptimizer/LICENSE.md`
+- KTGL type database reference from the open-source RDBExplorer project (MrIkso) — MIT, see `RTWH/tools/assets/ref/RDBExplorer_LICENSE.txt`
