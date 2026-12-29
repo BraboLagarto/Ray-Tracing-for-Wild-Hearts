@@ -277,8 +277,29 @@ int g_engine_probe_value = 0; // engine-hook probe (read-only) in rtwh_engine.cp
 int g_engine_lod_override_value = 0; // 0 read-only, 1..4 force CLevelOfDetailComponent LOD level (mode-1)
 float g_engine_lod_scale_value = 0.0f; // >1: scale distance-LOD thresholds (500/1000/4500 game units)
 int g_engine_lod_watch_value = 0; // 1 = hardware r/w watchpoint on LOD component +0x40 (find consumer)
-float g_engine_cfg_lod_scale_value = 0.0f; // >0: multiply gfx config fieldObjectLODDistScale (+0x68) on load
-float g_field_lod_dist_scale_value = 4.0f; // >1: floor fieldObjectLODDistScale (+0x68); 4.0 fixes tree/stair LOD (game also persists it)
+int g_model_quality_floor_value = 3; // RTWH fix: floor CGameHardwareDependentGraphicsConfig.modelQualityID (+0x28) at load (0 = off)
+// Config sweep overrides (run 46/47): -1 int / 0 float = leave field unchanged.
+struct CfgSweepValues
+{
+    int preset_id = -1;              // +0x24 configPresetID
+    int model_quality_id = -1;       // +0x28 modelQualityID
+    int texture_filtering_id = -1;   // +0x2c textureFilteringID
+    int shadow_quality_id = -1;      // +0x30 shadowQualityID
+    int reflection_quality_id = -1;  // +0x34 reflectionQualityID
+    int gi_id = -1;                  // +0x38 globalIlluminationID
+    int cloud_quality_id = -1;       // +0x3c cloudQualityID
+    int particle_visible_id = -1;    // +0x48 particleVisibleNumType
+    int procedural_density_id = -1;  // +0x4c proceduralDensityID
+    int enable_hdr = -1;             // +0x59 enableHDR
+    int enable_dof = -1;             // +0x5c enableDOF
+    int enable_motion_blur = -1;     // +0x5a enableMotionBlur
+    int enable_ao = -1;              // +0x5b enableAmbientOcclusion
+    float rlr_sample_scale = 0.0f;   // +0x68 RLRSampleScale
+    float shadow_clip_scale = 0.0f;  // +0x6c shadowClipDistScale
+    float field_clip_scale = 0.0f;   // +0x70 fieldObjectClipDistScale
+    float field_lod_scale = 0.0f;    // +0x74 fieldObjectLODDistScale
+};
+CfgSweepValues g_cfg_sweep;
 uint32_t g_wmesh_max_captures = 16;
 uint32_t g_wmesh_max_vb_bytes = 4u << 20;
 uint32_t g_wmesh_mirror_mb = 192;      // CPU mirror budget of engine upload copies (MiB, 0 disables)
@@ -2740,24 +2761,50 @@ void ReadConfigFile()
         {
             g_engine_lod_watch_value = (atoi(val) != 0) ? 1 : 0;
         }
-        else if (_stricmp(key, "engine_cfg_lod_scale") == 0)
+        else if (_stricmp(key, "model_quality_floor") == 0)
         {
-            float v = (float)atof(val);
-            if (!(v > 0.0f))
-                v = 0.0f;
-            if (v > 1000.0f)
-                v = 1000.0f;
-            g_engine_cfg_lod_scale_value = v;
+            int v = atoi(val);
+            if (v < 0)
+                v = 0;
+            if (v > 3)
+                v = 3;
+            g_model_quality_floor_value = v;
         }
-        else if (_stricmp(key, "field_lod_dist_scale") == 0)
-        {
-            float v = (float)atof(val);
-            if (!(v > 1.0f))
-                v = 0.0f;
-            if (v > 1000.0f)
-                v = 1000.0f;
-            g_field_lod_dist_scale_value = v;
-        }
+        // ---- config sweep overrides (developer diagnostics; default off) ----
+        else if (_stricmp(key, "cfg_preset_id") == 0)
+            g_cfg_sweep.preset_id = atoi(val);
+        else if (_stricmp(key, "cfg_model_quality_id") == 0)
+            g_cfg_sweep.model_quality_id = atoi(val);
+        else if (_stricmp(key, "cfg_texture_filtering_id") == 0)
+            g_cfg_sweep.texture_filtering_id = atoi(val);
+        else if (_stricmp(key, "cfg_shadow_quality_id") == 0)
+            g_cfg_sweep.shadow_quality_id = atoi(val);
+        else if (_stricmp(key, "cfg_reflection_quality_id") == 0)
+            g_cfg_sweep.reflection_quality_id = atoi(val);
+        else if (_stricmp(key, "cfg_gi_id") == 0)
+            g_cfg_sweep.gi_id = atoi(val);
+        else if (_stricmp(key, "cfg_cloud_quality_id") == 0)
+            g_cfg_sweep.cloud_quality_id = atoi(val);
+        else if (_stricmp(key, "cfg_particle_visible_id") == 0)
+            g_cfg_sweep.particle_visible_id = atoi(val);
+        else if (_stricmp(key, "cfg_procedural_density_id") == 0)
+            g_cfg_sweep.procedural_density_id = atoi(val);
+        else if (_stricmp(key, "cfg_enable_hdr") == 0)
+            g_cfg_sweep.enable_hdr = atoi(val);
+        else if (_stricmp(key, "cfg_enable_dof") == 0)
+            g_cfg_sweep.enable_dof = atoi(val);
+        else if (_stricmp(key, "cfg_enable_motion_blur") == 0)
+            g_cfg_sweep.enable_motion_blur = atoi(val);
+        else if (_stricmp(key, "cfg_enable_ao") == 0)
+            g_cfg_sweep.enable_ao = atoi(val);
+        else if (_stricmp(key, "cfg_rlr_sample_scale") == 0)
+            g_cfg_sweep.rlr_sample_scale = (float)atof(val);
+        else if (_stricmp(key, "cfg_shadow_clip_scale") == 0)
+            g_cfg_sweep.shadow_clip_scale = (float)atof(val);
+        else if (_stricmp(key, "cfg_field_clip_scale") == 0)
+            g_cfg_sweep.field_clip_scale = (float)atof(val);
+        else if (_stricmp(key, "cfg_field_lod_scale") == 0)
+            g_cfg_sweep.field_lod_scale = (float)atof(val);
         else if (_stricmp(key, "wmesh") == 0)
         {
             g_wmesh_enabled = (val[0] != '0');
@@ -2790,7 +2837,7 @@ void ReadConfigFile()
         }
     }
     fclose(f);
-    Trace("config: %ls trace_trigger_only=%zu heavy=%zu exec_limit=%lld inject=%d inject_limit=%lld dump=%d diag=%d diag_max_frames=%u diag_max_events=%u diag_shadow_events=%u diag_water_events=%u diag_test=%d wmesh=%d wmesh_max=%u wmesh_max_vb=%u wmesh_mirror_mb=%u wmesh_gpu=%d lod_mode=%d lod_generic=%d lod_discover=%d lod_stacks=%d lod_matdisc=%d lod_place=%d lod_auto=%d engine_probe=%d engine_lod_override=%d engine_lod_scale=%.2f engine_lod_watch=%d engine_cfg_lod_scale=%.2f field_lod_dist_scale=%.2f",
+    Trace("config: %ls trace_trigger_only=%zu heavy=%zu exec_limit=%lld inject=%d inject_limit=%lld dump=%d diag=%d diag_max_frames=%u diag_max_events=%u diag_shadow_events=%u diag_water_events=%u diag_test=%d wmesh=%d wmesh_max=%u wmesh_max_vb=%u wmesh_mirror_mb=%u wmesh_gpu=%d lod_mode=%d lod_generic=%d lod_discover=%d lod_stacks=%d lod_matdisc=%d lod_place=%d lod_auto=%d engine_probe=%d engine_lod_override=%d engine_lod_scale=%.2f engine_lod_watch=%d model_quality_floor=%d cfg_preset=%d cfg_model=%d cfg_texfilter=%d cfg_shadow=%d cfg_refl=%d cfg_gi=%d cfg_cloud=%d cfg_particles=%d cfg_density=%d cfg_hdr=%d cfg_dof=%d cfg_mblur=%d cfg_ao=%d cfg_rlr=%.2f cfg_shadowclip=%.2f cfg_fieldclip=%.2f cfg_fieldlod=%.2f",
           path, g_trigger_only_hashes.size(), g_heavy_list_use_trigger,
           (long long)g_exec_logs_remaining.load(), g_inject_enabled ? 1 : 0,
           (long long)g_inject_remaining.load(), g_dump_shaders ? 1 : 0,
@@ -2800,7 +2847,13 @@ void ReadConfigFile()
           g_wmesh_mirror_mb, g_wmesh_gpu_readback ? 1 : 0, g_lod_mode_value,
           g_lod_generic_value, g_lod_discover_value, g_lod_stacks_value, g_lod_matdisc_value, g_lod_place_value,
           g_lod_auto_value, g_engine_probe_value, g_engine_lod_override_value, g_engine_lod_scale_value,
-          g_engine_lod_watch_value, g_engine_cfg_lod_scale_value, g_field_lod_dist_scale_value);
+          g_engine_lod_watch_value, g_model_quality_floor_value,
+          g_cfg_sweep.preset_id, g_cfg_sweep.model_quality_id, g_cfg_sweep.texture_filtering_id,
+          g_cfg_sweep.shadow_quality_id, g_cfg_sweep.reflection_quality_id, g_cfg_sweep.gi_id,
+          g_cfg_sweep.cloud_quality_id, g_cfg_sweep.particle_visible_id, g_cfg_sweep.procedural_density_id,
+          g_cfg_sweep.enable_hdr, g_cfg_sweep.enable_dof, g_cfg_sweep.enable_motion_blur, g_cfg_sweep.enable_ao,
+          g_cfg_sweep.rlr_sample_scale, g_cfg_sweep.shadow_clip_scale, g_cfg_sweep.field_clip_scale,
+          g_cfg_sweep.field_lod_scale);
 }
 
 void ReadExecLogLimit()
@@ -3041,27 +3094,16 @@ void ReadExecLogLimit()
     DWORD elwn = GetEnvironmentVariableW(L"RTWH_ENGINE_LOD_WATCH", elw, (DWORD)std::size(elw));
     if (elwn > 0 && elw[0])
         g_engine_lod_watch_value = (_wtoi(elw) != 0) ? 1 : 0;
-    wchar_t ecs[32] = {};
-    DWORD ecsn = GetEnvironmentVariableW(L"RTWH_ENGINE_CFG_LOD_SCALE", ecs, (DWORD)std::size(ecs));
-    if (ecsn > 0 && ecs[0])
+    wchar_t mqf[16] = {};
+    DWORD mqfn = GetEnvironmentVariableW(L"RTWH_MODEL_QUALITY_FLOOR", mqf, (DWORD)std::size(mqf));
+    if (mqfn > 0 && mqf[0])
     {
-        float v = (float)_wtof(ecs);
-        if (!(v > 0.0f))
-            v = 0.0f;
-        if (v > 1000.0f)
-            v = 1000.0f;
-        g_engine_cfg_lod_scale_value = v;
-    }
-    wchar_t fld[32] = {};
-    DWORD fldn = GetEnvironmentVariableW(L"RTWH_FIELD_LOD_DIST_SCALE", fld, (DWORD)std::size(fld));
-    if (fldn > 0 && fld[0])
-    {
-        float v = (float)_wtof(fld);
-        if (!(v > 1.0f))
-            v = 0.0f;
-        if (v > 1000.0f)
-            v = 1000.0f;
-        g_field_lod_dist_scale_value = v;
+        int v = _wtoi(mqf);
+        if (v < 0)
+            v = 0;
+        if (v > 3)
+            v = 3;
+        g_model_quality_floor_value = v;
     }
 }
 
@@ -3110,12 +3152,28 @@ void RtwhHooksEnsureInitialized()
         g_init_done.store(true, std::memory_order_release);
         return;
     }
+    RtwhEngineProbeSetModelQualityFloor(g_model_quality_floor_value);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_PRESET, g_cfg_sweep.preset_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_MODEL_QUALITY, g_cfg_sweep.model_quality_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_TEXTURE_FILTERING, g_cfg_sweep.texture_filtering_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_SHADOW_QUALITY, g_cfg_sweep.shadow_quality_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_REFLECTION_QUALITY, g_cfg_sweep.reflection_quality_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_GI, g_cfg_sweep.gi_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_CLOUD_QUALITY, g_cfg_sweep.cloud_quality_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_PARTICLES, g_cfg_sweep.particle_visible_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_PROCEDURAL_DENSITY, g_cfg_sweep.procedural_density_id);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_HDR, g_cfg_sweep.enable_hdr);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_DOF, g_cfg_sweep.enable_dof);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_MOTION_BLUR, g_cfg_sweep.enable_motion_blur);
+    RtwhEngineProbeSetCfgSweepInt(RTWH_CFG_INT_AO, g_cfg_sweep.enable_ao);
+    RtwhEngineProbeSetCfgSweepFloat(RTWH_CFG_FLOAT_RLR_SAMPLE, g_cfg_sweep.rlr_sample_scale);
+    RtwhEngineProbeSetCfgSweepFloat(RTWH_CFG_FLOAT_SHADOW_CLIP, g_cfg_sweep.shadow_clip_scale);
+    RtwhEngineProbeSetCfgSweepFloat(RTWH_CFG_FLOAT_FIELD_CLIP, g_cfg_sweep.field_clip_scale);
+    RtwhEngineProbeSetCfgSweepFloat(RTWH_CFG_FLOAT_FIELD_LOD, g_cfg_sweep.field_lod_scale);
     RtwhEngineProbeInit(Trace, g_engine_probe_value);
     RtwhEngineProbeSetLodOverride(g_engine_lod_override_value);
     RtwhEngineProbeSetLodScale(g_engine_lod_scale_value);
     RtwhEngineProbeSetLodWatch(g_engine_lod_watch_value);
-    RtwhEngineProbeSetCfgLodScale(g_engine_cfg_lod_scale_value);
-    RtwhEngineProbeSetCfgLodFloor(g_field_lod_dist_scale_value);
 
     wchar_t sysDir[MAX_PATH] = {};
     GetSystemDirectoryW(sysDir, (UINT)std::size(sysDir));

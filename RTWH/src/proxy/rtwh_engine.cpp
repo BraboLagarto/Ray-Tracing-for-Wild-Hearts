@@ -156,8 +156,34 @@ std::atomic<uint64_t> g_lodchg_total{0};
 std::atomic<int> g_lodcomp_dumped{0};
 std::atomic<int> g_engine_lod_override{0}; // 0=read-only, 1..4 force level (mode-1)
 std::atomic<float> g_engine_lod_scale{0.0f}; // >1: scale distance thresholds (500/1000/4500)
-std::atomic<float> g_cfg_lod_scale{0.0f};    // >0: multiply gfx config fieldObjectLODDistScale (+0x68) on load
-std::atomic<float> g_cfg_lod_floor{0.0f};    // >1: floor gfx config fieldObjectLODDistScale (+0x68) to this value
+std::atomic<int> g_model_quality_floor{0}; // >0: floor gfx config modelQualityID (+0x28) to this value on load
+
+// Config sweep overrides. Defaults: int -1 (off), float 0 (off).
+std::atomic<int> g_cfg_sweep_int[RTWH_CFG_INT_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+std::atomic<float> g_cfg_sweep_float[RTWH_CFG_FLOAT_COUNT] = {0.0f, 0.0f, 0.0f, 0.0f};
+struct CfgIntDef { int offset; bool is_byte; const char* name; };
+const CfgIntDef kCfgSweepIntDefs[RTWH_CFG_INT_COUNT] = {
+    {0x24, false, "configPresetID"},
+    {0x28, false, "modelQualityID"},
+    {0x2c, false, "textureFilteringID"},
+    {0x30, false, "shadowQualityID"},
+    {0x34, false, "reflectionQualityID"},
+    {0x38, false, "globalIlluminationID"},
+    {0x3c, false, "cloudQualityID"},
+    {0x48, false, "particleVisibleNumType"},
+    {0x4c, false, "proceduralDensityID"},
+    {0x59, true, "enableHDR"},
+    {0x5c, true, "enableDOF"},
+    {0x5a, true, "enableMotionBlur"},
+    {0x5b, true, "enableAmbientOcclusion"},
+};
+struct CfgFloatDef { int offset; const char* name; };
+const CfgFloatDef kCfgSweepFloatDefs[RTWH_CFG_FLOAT_COUNT] = {
+    {0x68, "RLRSampleScale"},
+    {0x6c, "shadowClipDistScale"},
+    {0x70, "fieldObjectClipDistScale"},
+    {0x74, "fieldObjectLODDistScale"},
+};
 thread_local uint64_t tl_lod_ptrs[512];
 thread_local uint32_t tl_lod_orig[512]; // last engine-computed (un-overridden) level per component
 typedef float (*RtwhLodDistFn)(uint32_t*, uint16_t*);
@@ -711,25 +737,75 @@ uint64_t DetourGfxCfg(uint64_t a, uint64_t b, uint64_t c)
                           *reinterpret_cast<const float*>(a + 0x70), *reinterpret_cast<const float*>(a + 0x74));
             g_trace("%s", buf);
         }
-        const float sc = g_cfg_lod_scale.load(std::memory_order_relaxed);
-        if (sc > 0.0f)
+        // RTWH fix: floor modelQualityID (+0x28) so field objects keep their proper LOD distance proxy behaviour
+        // on every config row (hardware default row has 2, saved High preset row has 3; <=2 reproduces the bug).
+        const int mq_floor = g_model_quality_floor.load(std::memory_order_relaxed);
+        if (mq_floor > 0)
         {
-            const float old = *reinterpret_cast<const float*>(a + 0x68);
-            const float nv = old * sc;
-            *reinterpret_cast<float*>(a + 0x68) = nv;
-            if (g_trace)
-                g_trace("probe: gfxcgia override idx=%llu f68 %.6g -> %.6g (x%.2f)", (unsigned long long)c, old, nv, sc);
-        }
-        const float fl = g_cfg_lod_floor.load(std::memory_order_relaxed);
-        if (fl > 1.0f)
-        {
-            const float old = *reinterpret_cast<const float*>(a + 0x68);
-            if (old < fl)
+            const int old_mq = *reinterpret_cast<const int*>(a + 0x28);
+            if (old_mq < mq_floor)
             {
-                *reinterpret_cast<float*>(a + 0x68) = fl;
+                *reinterpret_cast<int*>(a + 0x28) = mq_floor;
                 if (g_trace)
-                    g_trace("probe: gfxcgia floor idx=%llu f68 %.6g -> %.6g", (unsigned long long)c, old, fl);
+                    g_trace("probe: cfgfix idx=%llu modelQualityID(+0x28) %d -> %d", (unsigned long long)c, old_mq, mq_floor);
             }
+        }
+
+        // Sweep overrides (int first, then floats); applied after the row is filled.
+        bool any_override = false;
+        for (int i = 0; i < RTWH_CFG_INT_COUNT; ++i)
+        {
+            const int enc = g_cfg_sweep_int[i].load(std::memory_order_relaxed);
+            if (enc == 0)
+                continue;
+            const int v = enc - 1;
+            const CfgIntDef& d = kCfgSweepIntDefs[i];
+            if (d.is_byte)
+            {
+                const unsigned oldv = *reinterpret_cast<const uint8_t*>(a + d.offset);
+                const unsigned newv = (unsigned)(v ? 1 : 0);
+                *reinterpret_cast<uint8_t*>(a + d.offset) = (uint8_t)newv;
+                if (g_trace && oldv != newv)
+                    g_trace("probe: cfgsweep idx=%llu %s(+0x%x) %u -> %u", (unsigned long long)c, d.name, d.offset, oldv, newv);
+            }
+            else
+            {
+                const int oldv = *reinterpret_cast<const int*>(a + d.offset);
+                *reinterpret_cast<int*>(a + d.offset) = v;
+                if (g_trace && oldv != v)
+                    g_trace("probe: cfgsweep idx=%llu %s(+0x%x) %d -> %d", (unsigned long long)c, d.name, d.offset, oldv, v);
+            }
+            any_override = true;
+        }
+        for (int i = 0; i < RTWH_CFG_FLOAT_COUNT; ++i)
+        {
+            const float v = g_cfg_sweep_float[i].load(std::memory_order_relaxed);
+            if (!(v > 0.0f))
+                continue;
+            const CfgFloatDef& d = kCfgSweepFloatDefs[i];
+            const float oldv = *reinterpret_cast<const float*>(a + d.offset);
+            *reinterpret_cast<float*>(a + d.offset) = v;
+            if (g_trace && oldv != v)
+                g_trace("probe: cfgsweep idx=%llu %s(+0x%x) %.6g -> %.6g", (unsigned long long)c, d.name, d.offset, oldv, v);
+            any_override = true;
+        }
+        if (g_trace)
+        {
+            g_trace("probe: cfgnamed idx=%llu preset=%d model=%d texfilter=%d shadow=%d refl=%d gi=%d cloud=%d particles=%d "
+                    "density=%d hdr=%u dof=%u mblur=%u ao=%u upsc=%u reflprobe=%u rlr=%.6g shadowclip=%.6g "
+                    "fieldclip=%.6g fieldlod=%.6g%s",
+                    (unsigned long long)c,
+                    *reinterpret_cast<const int*>(a + 0x24), *reinterpret_cast<const int*>(a + 0x28),
+                    *reinterpret_cast<const int*>(a + 0x2c), *reinterpret_cast<const int*>(a + 0x30),
+                    *reinterpret_cast<const int*>(a + 0x34), *reinterpret_cast<const int*>(a + 0x38),
+                    *reinterpret_cast<const int*>(a + 0x3c), *reinterpret_cast<const int*>(a + 0x48),
+                    *reinterpret_cast<const int*>(a + 0x4c), (unsigned)*reinterpret_cast<const uint8_t*>(a + 0x59),
+                    (unsigned)*reinterpret_cast<const uint8_t*>(a + 0x5c), (unsigned)*reinterpret_cast<const uint8_t*>(a + 0x5a),
+                    (unsigned)*reinterpret_cast<const uint8_t*>(a + 0x5b), (unsigned)*reinterpret_cast<const int*>(a + 0x60),
+                    (unsigned)*reinterpret_cast<const uint8_t*>(a + 0x64),
+                    *reinterpret_cast<const float*>(a + 0x68), *reinterpret_cast<const float*>(a + 0x6c),
+                    *reinterpret_cast<const float*>(a + 0x70), *reinterpret_cast<const float*>(a + 0x74),
+                    any_override ? " [override]" : "");
         }
     }
     return ret;
@@ -921,7 +997,7 @@ void RtwhEngineProbeInit(RtwhEngineTraceFn trace, int enabled)
     }
     if (enabled)
         g_probe_on.store(1, std::memory_order_relaxed);
-    // gfx_cfg (fieldObjectLODDistScale floor fix) is always installed; the diagnostic probe hooks only when enabled.
+    // gfx_cfg (modelQualityID floor fix) is always installed; the diagnostic probe hooks only when enabled.
     int okFix = 0, okProbe = 0, totalProbe = 0;
     for (HookSlot& h : g_hooks)
     {
@@ -974,22 +1050,41 @@ void RtwhEngineProbeSetLodWatch(int enabled)
     }
 }
 
-void RtwhEngineProbeSetCfgLodScale(float factor)
+void RtwhEngineProbeSetModelQualityFloor(int floor_value)
 {
-    if (!(factor > 0.0f))
-        factor = 0.0f;
-    if (factor > 1000.0f)
-        factor = 1000.0f;
-    g_cfg_lod_scale.store(factor, std::memory_order_relaxed);
+    if (floor_value < 0)
+        floor_value = 0;
+    if (floor_value > 3)
+        floor_value = 3;
+    g_model_quality_floor.store(floor_value, std::memory_order_relaxed);
 }
 
-void RtwhEngineProbeSetCfgLodFloor(float floorv)
+void RtwhEngineProbeSetCfgSweepInt(int which, int value)
 {
-    if (!(floorv > 1.0f))
-        floorv = 0.0f;
-    if (floorv > 1000.0f)
-        floorv = 1000.0f;
-    g_cfg_lod_floor.store(floorv, std::memory_order_relaxed);
+    if (which < 0 || which >= RTWH_CFG_INT_COUNT)
+        return;
+    const CfgIntDef& d = kCfgSweepIntDefs[which];
+    if (value < 0)
+    {
+        g_cfg_sweep_int[which].store(0, std::memory_order_relaxed); // off
+        return;
+    }
+    if (d.is_byte)
+        value = value ? 1 : 0;
+    else if (value > 31)
+        value = 31;
+    g_cfg_sweep_int[which].store(value + 1, std::memory_order_relaxed); // 0 = off
+}
+
+void RtwhEngineProbeSetCfgSweepFloat(int which, float value)
+{
+    if (which < 0 || which >= RTWH_CFG_FLOAT_COUNT)
+        return;
+    if (!(value > 0.0f))
+        value = 0.0f;
+    if (value > 1000.0f)
+        value = 1000.0f;
+    g_cfg_sweep_float[which].store(value, std::memory_order_relaxed);
 }
 
 void RtwhEngineProbeLogDraw(uint64_t vs, uint64_t ps, uint32_t idx, uint64_t vb_va, uint64_t ib_va)
