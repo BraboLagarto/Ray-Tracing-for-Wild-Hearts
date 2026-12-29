@@ -71,6 +71,33 @@ Active setting:
 
 The default `rtwh.ini` also documents all optional diagnostic / developer keys as comments (`engine_probe`, `engine_lod_*`, `cfg_*` sweep overrides, `lod_*`, `diag*`, `wmesh*`, `trace_*`, `inject*`, `dump_shaders`). They are **off by default**; leave them commented for normal play.
 
+### Config sweep overrides (`cfg_*`, developer diagnostics)
+
+Applied in memory to every graphics-config row at load, **after** `model_quality_floor` — so `cfg_model_quality_id=2` deliberately disables the fix for A/B testing. `-1` (int) / `0` (float) leaves a field unchanged. Values with `[brackets]` are the range observed in game rows; floats are positive multipliers with `1.0` = row default.
+Status: **[verified]** measured by A/B run · **[observed]** value seen in game rows, effect inferred from the field name · **[untested]** not yet A/B tested.
+
+| Key | Offset | Type | Values | Controls | Status |
+|---|---:|---|---|---|---|
+| `cfg_preset_id` | +0x24 | int | 0 = lowest preset, 2 = hardware-default row, 3 = High preset, 4 = old low/custom row `[0..4]` | graphics preset identifier | observed |
+| `cfg_model_quality_id` | +0x28 | int | 1 = lowest row, 2 = hardware-default row, 3 = High/default `[1..3]` | model / field-object LOD distance; `<=2` collapses trees/stairs/rubble to tiny proxy LODs, 3 fixes it | **verified** (runs 47, 50) |
+| `cfg_texture_filtering_id` | +0x2c | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..2]` | texture filtering quality tier | observed |
+| `cfg_shadow_quality_id` | +0x30 | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..2]` | shadow quality tier | observed |
+| `cfg_reflection_quality_id` | +0x34 | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..3 valid]` | reflection quality tier; loader resets values >3 to 1 | observed |
+| `cfg_gi_id` | +0x38 | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..2]` | global illumination quality tier | observed |
+| `cfg_cloud_quality_id` | +0x3c | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..2]` | cloud quality tier | observed |
+| `cfg_particle_visible_id` | +0x48 | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..2]` | particle density in-game | observed |
+| `cfg_procedural_density_id` | +0x4c | int | 0 = lowest, 1 = hardware/low, 2 = High `[0..2]` | procedural placement density for procedurally generated elements such as low vegetation | observed |
+| `cfg_enable_hdr` | +0x59 | 0/1 | 0 = off, 1 = on (0 in all sampled rows) | HDR toggle | observed |
+| `cfg_enable_motion_blur` | +0x5a | 0/1 | 0 = off, 1 = on (hardware/High = 1; lowest/old low = 0) | motion blur toggle | observed |
+| `cfg_enable_ao` | +0x5b | 0/1 | 0 = off, 1 = on (hardware/High/old low = 1; lowest = 0) | ambient occlusion toggle | observed |
+| `cfg_enable_dof` | +0x5c | 0/1 | 0 = off, 1 = on (hardware/High = 1; lowest/old low = 0) | depth of field toggle | observed |
+| `cfg_rlr_sample_scale` | +0x68 | float | 1.0 default; 1.0 and 4.0 tested | `RLRSampleScale`; exact meaning unresolved (RLR sampling scale); no effect on the LOD bug | **verified for LOD** |
+| `cfg_shadow_clip_scale` | +0x6c | float | 1.0 default | scales shadow clip / draw distance | untested |
+| `cfg_field_clip_scale` | +0x70 | float | 1.0 default | scales field-object clip / draw distance | untested |
+| `cfg_field_lod_scale` | +0x74 | float | 1.0 default; 4.0 tested at model=2 | `fieldObjectLODDistScale`; 4.0 did **not** fix proxy LODs at `modelQualityID=2`; standalone effect untested | **verified negative** |
+
+Field offsets were verified from the graphics-config loader (`0x1438cf3c0`, WILD HEARTS 1.0.3.3); the values above summarize the development test runs 46–50.
+
 Logs are written to `%LOCALAPPDATA%\RTWH\logs\` (`m1_trace.log`, `proxy.log`). Shader dumps (only if `dump_shaders=1`) go to `%LOCALAPPDATA%\RTWH\shaders`.
 
 ## Uninstall
