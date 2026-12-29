@@ -2511,8 +2511,9 @@ HRESULT WINAPI Hook_D3D12CreateDevice(IUnknown* pAdapter, D3D_FEATURE_LEVEL Mini
 
 // Config lookup order (key=value, # or ; comments):
 //   1. %RTWH_CONFIG% (explicit full path, if set)
-//   2. <game folder>\rtwh.ini  (next to the proxy dxgi.dll)
-//   3. %LOCALAPPDATA%\RTWH\rtwh.ini  (legacy fallback)
+//   2. <this module folder>\rtwh.ini  (next to the proxy dxgi.dll or RTWH.asi)
+//   3. <WILD HEARTS.exe folder>\rtwh.ini  (covers ASI/plugin mode in OptiScaler\plugins)
+//   4. %LOCALAPPDATA%\RTWH\rtwh.ini  (per-user fallback)
 // Env vars are read afterwards and override matching config keys.
 void ReadConfigFile()
 {
@@ -2552,7 +2553,24 @@ void ReadConfigFile()
         }
     }
 
-    // 3) legacy per-user fallback
+    // 3) WILD HEARTS.exe folder (optiscaler plugin / ASI mode: module lives in OptiScaler\plugins)
+    if (!found)
+    {
+        wchar_t exePath[MAX_PATH * 2] = {};
+        if (GetModuleFileNameW(nullptr, exePath, (DWORD)std::size(exePath)) > 0)
+        {
+            wchar_t* slash = wcsrchr(exePath, L'\\');
+            if (slash)
+            {
+                slash[1] = 0;
+                swprintf_s(path, L"%srtwh.ini", exePath);
+                if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+                    found = true;
+            }
+        }
+    }
+
+    // 4) per-user fallback
     if (!found)
     {
         wchar_t base[MAX_PATH * 2] = {};
@@ -3107,6 +3125,24 @@ void ReadExecLogLimit()
     }
 }
 
+// Release/minimal mode: no D3D12 observer hooks at all unless a diagnostic feature explicitly asks for them.
+// This keeps RTWH to just the in-engine gfx_cfg hook (no DXGI/D3D12 hook stacking with OptiScaler/ReShade).
+bool NeedD3D12ObserverHooks()
+{
+    if (g_engine_probe_value || g_engine_lod_override_value || g_engine_lod_scale_value > 0.0f || g_engine_lod_watch_value)
+        return true;
+    if (g_diag_enabled || g_diag_test_mode || g_wmesh_enabled || g_wmesh_accept_any || g_wmesh_gpu_readback)
+        return true;
+    if (g_lod_mode_value != 0 || g_lod_generic_value || g_lod_discover_value || g_lod_stacks_value || g_lod_matdisc_value ||
+        g_lod_place_value || g_lod_auto_value)
+        return true;
+    if (g_inject_enabled || g_dump_shaders)
+        return true;
+    if (g_exec_logs_remaining.load(std::memory_order_relaxed) > 0 || !g_trigger_only_hashes.empty() || !g_trigger_enabled)
+        return true;
+    return false;
+}
+
 } // namespace
 
 void RtwhHooksEnsureInitialized()
@@ -3174,6 +3210,14 @@ void RtwhHooksEnsureInitialized()
     RtwhEngineProbeSetLodOverride(g_engine_lod_override_value);
     RtwhEngineProbeSetLodScale(g_engine_lod_scale_value);
     RtwhEngineProbeSetLodWatch(g_engine_lod_watch_value);
+
+    if (!NeedD3D12ObserverHooks())
+    {
+        Trace("rtwh: minimal mode: DXGI forward + engine config hook only (no D3D12 hooks)");
+        g_init_done.store(true, std::memory_order_release);
+        return;
+    }
+    Trace("rtwh: observer mode: diagnostics enabled -> installing D3D12 hooks");
 
     wchar_t sysDir[MAX_PATH] = {};
     GetSystemDirectoryW(sysDir, (UINT)std::size(sysDir));

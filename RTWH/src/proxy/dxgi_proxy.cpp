@@ -1,13 +1,14 @@
-// RTWH M1: single-file dxgi.dll proxy.
+// RTWH: single-file dxgi.dll proxy + OptiScaler/ASI plugin entry.
 //
-// Current stage:
-//   - forwards the full system DXGI export surface (20 exports)
-//   - CreateDXGIFactory/1/2 wrappers lazily initialize the D3D12 hook layer
-//     before the application can create a device
-//   - logs proxy startup to %LOCALAPPDATA%\RTWH\logs\proxy.log
+// Modes:
+//   - dxgi.dll (game folder or OptiScaler\plugins\dxgi.dll): forwards the full system DXGI export
+//     surface (20 exports) and lazily initializes the engine/config hook on CreateDXGIFactory*.
+//   - RTWH.asi (OptiScaler\plugins or another ASI loader): DllMain skips DXGI forwarding;
+//     InitializeASI / the ASI loader trigger RtwhHooksEnsureInitialized().
+//   - Default release is "minimal mode": only the in-engine config hook (gfx_cfg) is installed.
+//     The heavy D3D12 observer hooks only load when diagnostic keys are explicitly enabled.
 //
-// D3D12 observation hooks live in rtwh_d3d12_hooks.cpp. Runtime injection/RT
-// passes are later milestones.
+// Logs: %LOCALAPPDATA%\RTWH\logs\proxy.log and m1_trace.log.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -200,15 +201,40 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** ppF
     return reinterpret_cast<Fn>(p_CreateDXGIFactory2)(flags, riid, ppFactory);
 }
 
+bool IsDxgiProxyModule()
+{
+    HMODULE self = nullptr;
+    wchar_t path[MAX_PATH * 2] = {};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&InitForwarders), &self) ||
+        !self)
+        return true;
+    if (GetModuleFileNameW(self, path, (DWORD)std::size(path)) == 0)
+        return true;
+    const wchar_t* name = wcsrchr(path, L'\\');
+    name = name ? name + 1 : path;
+    return _wcsicmp(name, L"dxgi.dll") == 0;
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH)
     {
         DisableThreadLibraryCalls(instance);
-        InitForwarders();
+        // Only act as a DXGI proxy when named dxgi.dll (game folder or OptiScaler\plugins\dxgi.dll).
+        // As RTWH.asi (OptiScaler/ASI plugin) the loader calls InitializeASI instead.
+        if (IsDxgiProxyModule())
+            InitForwarders();
     }
     return TRUE;
+}
+
+// OptiScaler ASI loader (and other ASI loaders) call InitializeASI() right after LoadLibrary.
+extern "C" __declspec(dllexport) void InitializeASI()
+{
+    LogLine(L"RTWH plugin mode: InitializeASI -> engine config hook");
+    RtwhHooksEnsureInitialized();
 }
 
 extern "C" __declspec(dllexport) int RTWH_ProxyResolvedExportCount()
@@ -218,5 +244,5 @@ extern "C" __declspec(dllexport) int RTWH_ProxyResolvedExportCount()
 
 extern "C" __declspec(dllexport) const char* RTWH_ProxyBuildStage()
 {
-    return "M1-proxy-plus-d3d12-observer";
+    return "rtwh-minimal-plus-asi";
 }
