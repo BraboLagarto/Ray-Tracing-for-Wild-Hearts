@@ -1,6 +1,6 @@
 # Ray Tracing for Wild Hearts (RTWH)
 
-**Ray Tracing for Wild Hearts (RTWH)** is a rendering-fix project for **WILD HEARTS** (KTGL / Katana Engine), shipped as a single `dxgi.dll`.
+**Ray Tracing for Wild Hearts (RTWH)** is a rendering enhancement project for **WILD HEARTS**, shipped as a single `dxgi.dll`.
 
 This first test release (**v0.1**) contains the **field-object LOD fix**: static field objects — trees, staircases, railings — keep their full detail instead of dropping to tiny low-poly proxies close to the camera. Ray-tracing and culling modules are planned for later releases.
 
